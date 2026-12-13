@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 
 export const WSOL = 'So11111111111111111111111111111111111111112';
-export const DECODER = 'solanaTx/5';
+export const DECODER = 'solanaTx/6';
 export const loadRegistry = (file = new URL('../../config/solana-programs.json', import.meta.url)) => JSON.parse(readFileSync(file, 'utf8'));
 
 const SWAP_IX = /^(\w*Swap\w*|\w*Route\w*|PlaceTakeOrder|ExactIn\w*)$/;
@@ -82,6 +82,29 @@ function tipLamports(tx, reg) {
 }
 
 /**
+ * Kamino flash leg from the flash program's own top-level instructions: the k-th top-level invocation maps to the
+ * k-th depth-1 invoke in the logs, which names it. Borrow/repay amounts are the spl-token transfers inside each.
+ */
+function flashLeg(tx, def) {
+  const logs = tx.meta.logMessages ?? [], names = [];
+  for (let i = 0; i < logs.length; i++) if (logs[i] === `Program ${def.id} invoke [1]`) { const next = logs.slice(i + 1).find(l => l.startsWith('Program log: Instruction: ') || l.startsWith('Program ')); names.push(next?.startsWith('Program log: Instruction: ') ? next.slice(26).trim() : ''); }
+  let k = 0, borrow = null, repay = null;
+  (tx.transaction?.message?.instructions ?? []).forEach((ix, index) => {
+    if (ix.programId !== def.id) return;
+    const name = names[k++];
+    const transfers = ((tx.meta.innerInstructions ?? []).find(g => g.index === index)?.instructions ?? []).filter(t => t.program?.startsWith('spl-token') && (t.parsed?.type === 'transfer' || t.parsed?.type === 'transferChecked'));
+    const mint = transfers.map(t => t.parsed?.info?.mint).find(m => typeof m === 'string') ?? null;
+    const raw = transfers.reduce((s, t) => s + BigInt(t.parsed?.info?.tokenAmount?.amount ?? t.parsed?.info?.amount ?? '0'), 0n);
+    if (!mint || !transfers.length) return;
+    if (name === def.borrowLog && !borrow) borrow = { mint, raw };
+    else if (name === def.repayLog && !repay) repay = { mint, raw };
+  });
+  if (!borrow) return { mint: null, borrowRaw: null, repayRaw: null, feeRaw: null, why: 'flash borrow transfer not found in inner instructions' };
+  if (!repay || repay.mint !== borrow.mint) return { mint: borrow.mint, borrowRaw: borrow.raw.toString(), repayRaw: null, feeRaw: null, why: 'flash repay transfer not found or mint differs' };
+  return { mint: borrow.mint, borrowRaw: borrow.raw.toString(), repayRaw: repay.raw.toString(), feeRaw: (repay.raw - borrow.raw).toString(), why: null };
+}
+
+/**
  * @param tx   getTransaction result (jsonParsed)
  * @param opts { reg, sig, price(mint) -> {usd, source, at} | null, fetchedAt, coingeckoTrades }
  */
@@ -147,12 +170,14 @@ export function classifySolanaTx(tx, { reg, sig, price = () => null, fetchedAt =
 
   const confidence = truncated || unknownPrograms.length > 2 ? 'low' : (flashDef || solverDef || dexes.length) ? 'high' : 'medium';
   if (unknownPrograms.length) reasons.push(`unregistered programs: ${unknownPrograms.map(p => p.slice(0, 6)).join(', ')}`);
+  const leg = flashDef ? flashLeg(tx, flashDef) : null;
+  if (leg?.why) reasons.push(leg.why);
 
   return {
     schema: 'flow-tape/v1', id: `solana:${sig}`, network: 'solana', txHash: sig, slot: tx.slot,
     blockTime: tx.blockTime ? new Date(tx.blockTime * 1000).toISOString() : null, version: tx.version ?? 'legacy',
     signer: trader, feePayer, signers, ok, role, kind, capitalModel,
-    flash: flashDef ? { provider: flashDef.name, program: flashDef.id, mint: null, amountRaw: null } : null,
+    flash: flashDef && leg ? { provider: flashDef.name, program: flashDef.id, mint: leg.mint, amountRaw: leg.borrowRaw, borrowRaw: leg.borrowRaw, repayRaw: leg.repayRaw, feeRaw: leg.feeRaw } : null,
     solver: solverDef ? { program: solverDef.id, name: solverDef.name } : null,
     venues: dexes, swaps, cyclic, unknownPrograms,
     costs: { feeLamports: feeLamports.toString(), tipLamports: tip.toString(), rentLamports: rentLamports.toString(), cuConsumed: meta.computeUnitsConsumed ?? null },

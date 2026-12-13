@@ -23,3 +23,5 @@ Base URL: wherever the server runs (default `http://127.0.0.1:8787`). Every resp
 5. **Totals.** Aggregates are `{value, nPriced, nTotal}`. Quote the coverage alongside the value.
 
 The service never signs or sends transactions.
+
+Prefer MCP? The same decoder, route advisor and a solver order-fill quote are available as `solana_*` tools in the HyperMove flashloan MCP (https://github.com/phamdat721101/hypermove, `src/lib/mcp/flashloan/`).

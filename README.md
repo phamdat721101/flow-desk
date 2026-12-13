@@ -72,6 +72,19 @@ See [`SKILL.md`](SKILL.md). Every response carries `schema`, `mode` and `attribu
 - `GET /api/v1/route?in=<mint>&out=<mint>&sizeUsd=`
 - `GET /api/v1/health`
 
+## Agents: HyperMove flashloan MCP
+
+The Solana Flow Desk logic is also served as MCP tools in the HyperMove flashloan MCP: **https://github.com/phamdat721101/hypermove** (code in [`src/lib/mcp/flashloan/`](https://github.com/phamdat721101/hypermove/tree/main/src/lib/mcp/flashloan), tests in `tests/flashloan-solana.test.ts`). Any MCP host (Claude Code, Cursor and others) can call these four read-only tools:
+
+| Tool | What it returns |
+|---|---|
+| `solana_decode_flow_tx_v1` | One transaction as a `flow-tape/v1` record (the same decoder as this repo, parity-tested on the same fixtures) |
+| `solana_get_alpha_route_v1` | Jupiter quote ladder, Shield checks, round-trip edge and verdict, signed for 30 s |
+| `solana_quote_order_fill_v1` | Solver fill quote for one order: surplus after Token-2022 fees; base, priority, Jito-tip and flash costs; inventory vs Kamino flash funding; verdict. Signed for 20 s |
+| `solana_get_flow_activity_v1` | This desk's flows and wallet labels, read from its `/api/v1` (with `mode` and attribution kept) |
+
+The public endpoint `https://mcp.overguild.com/api/mcp/flashloan` serves the first three tools now (commit `6ce138a`, deployed 2026-12-13); connect any MCP client to it, no key needed. `solana_get_flow_activity_v1` is behind a separate flag (`FLASHLOAN_SOLANA_FLOWDESK_V1`) and is enabled only on deployments that run this desk. The MCP's native tools use Solana RPC, Jupiter and Jito data only; CoinGecko-derived numbers reach agents only through `solana_get_flow_activity_v1` from this desk.
+
 ## Limits, stated plainly
 
 - Flows are a **sample**: transactions that touch the watched pools, decoded at no more than 1 RPC call per second on the public endpoint.

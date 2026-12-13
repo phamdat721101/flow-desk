@@ -62,3 +62,11 @@ test('SOL -> SOL through Jupiter (one route instruction, positive SOL leg) is an
   const r = run('sol-tx-jupiter-cycle.json');
   assert.equal(r.kind, 'atomic-arb'); assert.equal(r.cyclic, true); assert.equal(r.pnl.deltas.length, 1);
 });
+
+test('Kamino flash leg: borrow and repay amounts from inner transfers, fee = repay − borrow', () => {
+  const { sig, tx } = fx('sol-tx-kamino-flash.json');
+  const r = classifySolanaTx(tx, { reg, sig });
+  assert.equal(r.flash.mint, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+  assert.equal(r.flash.borrowRaw, '21070512');
+  assert.equal(r.flash.feeRaw, '0');
+});
