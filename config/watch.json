@@ -1,0 +1,18 @@
+{
+  "networks": {
+    "solana":    { "label": "Solana",    "explorer": "https://solscan.io/tx/",          "pools": 5, "tradesEverySec": 60,  "decode": true },
+    "base":      { "label": "Base",      "explorer": "https://basescan.org/tx/",        "pools": 2, "tradesEverySec": 300, "decode": false },
+    "arbitrum":  { "label": "Arbitrum",  "explorer": "https://arbiscan.io/tx/",         "pools": 2, "tradesEverySec": 300, "decode": false },
+    "robinhood": { "label": "Robinhood", "explorer": "https://explorer.mainnet.chain.robinhood.com/tx/", "pools": 2, "tradesEverySec": 300, "decode": false }
+  },
+  "discoveryEverySec": 900,
+  "minReserveUsd": 50000,
+  "minTradeUsd": 0,
+  "candidateMinUsd": 5000,
+  "decodeQueueMax": 60,
+  "kaminoProbeEverySec": 300,
+  "keyCheckEverySec": 1800,
+  "lowCreditShare": 0.25,
+  "routeCacheSec": 45,
+  "maxTradeUsd": 25000
+}

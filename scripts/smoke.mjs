@@ -1,0 +1,23 @@
+// Live smoke: one call to each provider, prints the budget used. Never prints the key or raw /key body.
+import { loadEnv, config } from '../src/env.mjs';
+import { Bucket } from '../src/budget.mjs';
+import { createCoinGecko, parseTrades } from '../src/sources/coingecko.mjs';
+import { createSolanaRpc } from '../src/sources/solanaRpc.mjs';
+import { createJupiter } from '../src/sources/jupiter.mjs';
+import { classifySolanaTx, loadRegistry } from '../src/classify/solanaTx.mjs';
+loadEnv(); const cfg = config();
+const bucket = new Bucket({ perMin: 10 });
+const cg = createCoinGecko({ key: cfg.coingeckoKey, bucket });
+const rpc = createSolanaRpc({ url: cfg.solanaRpc });
+const jup = createJupiter({});
+const POOL = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE';
+const k = await cg.key();
+console.log('coingecko /key:', { plan: k.plan, rateLimitPerMin: k.rate_limit_request_per_minute, monthly: k.monthly_call_credit, remaining: k.current_remaining_monthly_calls });
+const trades = parseTrades(await cg.poolTrades('solana', POOL), 'solana', POOL, 'orca', Date.now());
+console.log('coingecko pool trades:', trades.length, 'newest', trades[0]?.blockTime);
+const tx = await rpc.getTransaction(trades[0].txHash);
+const f = tx ? classifySolanaTx(tx, { reg: loadRegistry(), sig: trades[0].txHash }) : null;
+console.log('solana getTransaction:', f ? `${f.kind} v${f.version} legs=${f.pnl.deltas.length}` : 'not found yet');
+const q = await jup.quote('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'So11111111111111111111111111111111111111112', '1000000000');
+console.log('jupiter quote $1k USDC→SOL:', q ? `${q.outRaw} lamports via ${q.venues.join(', ')}` : 'failed');
+console.log('coingecko calls used:', bucket.snapshot().used);

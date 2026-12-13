@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solana Flow Desk · flashloans, solvers and routes</title>
+<style>
+  :root {
+    --bg: #080c14; --card: #0f172a; --card-alt: #131e36; --border: #1e293b; --text: #f8fafc; --dim: #94a3b8; --dimmer: #64748b;
+    --green: #10b981; --cyan: #06b6d4; --amber: #f59e0b; --red: #ef4444; --purple: #a855f7; --sol: #9945ff;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-sans); padding: 24px; line-height: 1.5; }
+  a { color: var(--cyan); text-decoration: none; } a:hover { text-decoration: underline; }
+  .header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid var(--border); margin-bottom: 24px; flex-wrap: wrap; gap: 16px; }
+  h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; display: flex; align-items: center; gap: 12px; }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 9999px; font-size: 11px; font-weight: 600; border: 1px solid; }
+  .pill-green { color: var(--green); border-color: rgba(16,185,129,.35); background: rgba(16,185,129,.12); }
+  .pill-amber { color: var(--amber); border-color: rgba(245,158,11,.35); background: rgba(245,158,11,.12); }
+  .pill-red { color: var(--red); border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.12); }
+  .pill-cyan { color: var(--cyan); border-color: rgba(6,182,212,.35); background: rgba(6,182,212,.12); }
+  .pill-purple { color: var(--purple); border-color: rgba(168,85,247,.35); background: rgba(168,85,247,.12); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: .6 } 50% { opacity: 1 } }
+  .grid { display: grid; gap: 16px; margin-bottom: 24px; }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; min-width: 0; }
+  .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .big { font-size: 24px; font-weight: 700; font-family: var(--font-mono); }
+  .muted { color: var(--dim); font-size: 12px; } .mono { font-family: var(--font-mono); }
+  .attr { font-size: 11px; color: var(--dimmer); margin-top: 10px; } .attr a { color: var(--dim); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; color: var(--dimmer); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 6px 8px; border-bottom: 1px solid rgba(30,41,59,.6); font-family: var(--font-mono); white-space: nowrap; }
+  tr:hover td { background: var(--card-alt); }
+  .scroll { max-height: 360px; overflow: auto; }
+  .pos { color: var(--green); } .neg { color: var(--red); } .na { color: var(--dimmer); }
+  .k-flashloan-arb { color: var(--purple); } .k-solver-route { color: var(--cyan); } .k-atomic-arb { color: var(--green); } .k-failed { color: var(--red); } .k-flash-other { color: var(--amber); }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  select, input, button { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; font-family: inherit; }
+  button { cursor: pointer; background: #1d4ed8; border-color: #1d4ed8; font-weight: 600; } button:disabled { opacity: .5; cursor: wait; }
+  input.mint { width: 360px; max-width: 100%; font-family: var(--font-mono); }
+  .verdict { font-size: 20px; font-weight: 700; }
+  .v-ROUTE_OK { color: var(--green); } .v-SMALL_CLIP_ONLY, .v-STALE { color: var(--amber); } .v-BLOCKED { color: var(--red); }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 12px; } .kv div:nth-child(odd) { color: var(--dim); }
+  .bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-top: 6px; } .bar > i { display: block; height: 100%; background: var(--sol); }
+  .logs { font-family: var(--font-mono); font-size: 11px; color: var(--dim); max-height: 220px; overflow: auto; white-space: pre-wrap; }
+  .replay-banner { display: none; background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: var(--amber); padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1>⚡ Solana Flow Desk <span id="modeBadge" class="pill pill-cyan"><span class="dot"></span><span id="modeText">connecting…</span></span></h1>
+    <div class="sub">Who wins Solana flow (flashloan hunters, solvers, arb bots), how they trade, and the best route for your size, with the risk shown.</div>
+  </div>
+  <div class="muted mono" id="clock"></div>
+</div>
+<div class="replay-banner" id="replayBanner">REPLAY: these numbers come from recorded mainnet fixtures, not a live feed. Set <span class="mono">COINGECKO_API_KEY</span> and <span class="mono">MODE=live</span> to stream live data.</div>
+
+<div class="grid g4" id="netStrip"></div>
+
+<div class="card" style="margin-bottom:24px">
+  <div class="card-title"><span>Flow tape · Solvers · Flashloan hunters · Arb bots</span><span class="muted" id="tapeNote"></span></div>
+  <div class="filters">
+    <select id="fKind"><option value="">all kinds</option><option>flashloan-arb</option><option>flash-other</option><option>atomic-arb</option><option>solver-route</option><option>direct-swap</option><option>failed</option></select>
+    <select id="fRole"><option value="">all roles</option><option>flashloan-hunter</option><option>solver</option><option>trader</option></select>
+    <input id="fMin" type="number" step="0.01" placeholder="min net USD">
+  </div>
+  <div class="scroll"><table><thead><tr><th>Time (UTC)</th><th>Kind</th><th>Signer</th><th>Flash</th><th>Solver / venues</th><th>Legs (raw)</th><th>Fee + tip</th><th>Net USD</th><th>Conf.</th><th>Tx</th></tr></thead><tbody id="tape"></tbody></table></div>
+  <div class="attr">Transactions decoded from Solana RPC; USD from same-transaction CoinGecko trade prices or the nearest CoinGecko mark. Net is withheld when any leg is unpriced. Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>.</div>
+</div>
+
+<div class="grid g2">
+  <div class="card">
+    <div class="card-title"><span>Flashloan hunters</span><span class="pill pill-purple">Kamino Lend</span></div>
+    <div id="flashPanel" class="muted">loading…</div>
+  </div>
+  <div class="card">
+    <div class="card-title"><span>Solvers and aggregators</span><span class="pill pill-cyan">decoded fills</span></div>
+    <div id="solverPanel" class="muted">loading…</div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:24px">
+  <div class="card-title"><span>Trading behaviour · last hour</span><select id="wNet"><option>solana</option><option>base</option><option>arbitrum</option><option>robinhood</option></select></div>
+  <div class="scroll"><table><thead><tr><th>Wallet</th><th>Label</th><th>Why</th><th>Trades</th><th>Volume USD</th><th>Buy share</th><th>Median gap</th><th>P50 size</th><th>Pools</th><th>Decoded</th></tr></thead><tbody id="wallets"></tbody></table></div>
+  <div class="attr">Trades and trader addresses from CoinGecko onchain pool trades (watched pools only). Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>.</div>
+</div>
+
+<div class="card" style="margin-bottom:24px">
+  <div class="card-title"><span>Route Advisor · best route for your size, with the risk</span><span class="pill pill-green">read-only · never signs</span></div>
+  <div class="filters">
+    <input class="mint" id="rIn" value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" title="input mint">
+    <input class="mint" id="rOut" value="So11111111111111111111111111111111111111112" title="output mint">
+    <input id="rSize" type="number" value="1000" min="1" style="width:110px" title="size USD">
+    <button id="rGo">Check route</button>
+    <select id="rPreset"><option value="">presets…</option><option value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v|So11111111111111111111111111111111111111112">USDC → SOL</option><option value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v|JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">USDC → JUP</option><option value="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v|XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB">USDC → TSLAx (Token-2022)</option></select>
+  </div>
+  <div id="route" class="muted">Mints only: tickers are rejected because many tokens share a ticker.</div>
+</div>
+
+<div class="card">
+  <div class="card-title"><span>Process stream · providers and budget</span><span class="muted" id="healthLine"></span></div>
+  <div class="logs" id="logs"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = a => a ? `${a.slice(0, 4)}…${a.slice(-4)}` : '—';
+const usd = (v, d = 2) => v === null || v === undefined ? '<span class="na">n/a</span>' : `<span class="${v >= 0 ? 'pos' : 'neg'}">${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: Math.min(d, 2) })}</span>`;
+const agg = a => !a ? '<span class="na">n/a</span>' : `${usd(a.value, 4)} <span class="muted">(${a.nPriced}/${a.nTotal} priced)</span>`;
+const SYM = { So11111111111111111111111111111111111111112: 'SOL', EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: 'USDC', Es9vMFrzaCERmJfrF4H2FYD4KCoNkY5zx3vahSZ1kqFG: 'USDT' };
+const sym = m => SYM[m] ?? short(m);
+const get = async p => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.status); return r.json(); };
+let explorer = {}, probe = null;
+
+function renderMode(mode) {
+  const live = mode === 'live';
+  $('modeText').textContent = live ? 'LIVE' : 'REPLAY (recorded fixtures)';
+  $('modeBadge').className = `pill ${live ? 'pill-green' : 'pill-amber'}`;
+  $('replayBanner').style.display = live ? 'none' : 'block';
+}
+
+async function loadOverview() {
+  const o = await get('/api/v1/overview'); renderMode(o.mode); probe = o.failedProbe;
+  $('netStrip').innerHTML = o.networks.map(n => {
+    explorer[n.id] = n.explorer;
+    const top = n.watchedPools[0];
+    const state = o.mode !== 'live' ? '<span class="pill pill-amber">replay</span>' : n.stale ? '<span class="pill pill-red">stale</span>' : '<span class="pill pill-green">fresh</span>';
+    return `<div class="card"><div class="card-title"><span>${esc(n.label)}</span>${state}</div>
+      <div class="big">${n.trades.toLocaleString()} <span class="muted">trades</span></div>
+      <div class="muted">${n.traders} traders · volume ${agg(n.tradeVolumeUsd)}</div>
+      ${n.washSignal ? `<div class="neg" style="font-size:12px">⚠ wash signal: sampled volume ${n.sampledTurnover.toFixed(0)}× pool reserve</div>` : ''}
+      <div class="muted">${n.watchedPools.length} pools watched${top ? ` · top ${esc(top.name)} (${esc(top.dex)}) reserve ${usd(top.reserveUsd, 0)}` : ''}</div>
+      <div class="muted">${n.decode ? 'tx decode: Solana RPC' : 'trade groups only, no tx decode'}${n.lastError ? ` · <span class="neg">${esc(n.lastError)}</span>` : ''}${n.lastOkAgeSec !== null ? ` · ${Math.round(n.lastOkAgeSec)} s ago` : ''}</div>
+      <div class="attr">Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a></div></div>`;
+  }).join('');
+  $('tapeNote').textContent = o.sampleNote;
+}
+
+async function loadTape() {
+  const q = new URLSearchParams({ limit: 100 });
+  if ($('fKind').value) q.set('kind', $('fKind').value); if ($('fRole').value) q.set('role', $('fRole').value); if ($('fMin').value !== '') q.set('minNet', $('fMin').value);
+  const f = await get('/api/v1/flows?' + q);
+  $('tape').innerHTML = f.rows.map(r => `<tr>
+    <td>${esc((r.blockTime ?? '').replace('T', ' ').slice(0, 19))}</td>
+    <td class="k-${esc(r.kind)}">${esc(r.kind)}</td>
+    <td title="${esc(r.signer)}">${short(r.signer)}${r.signer !== r.feePayer ? ' <span class="pill pill-amber">relayed</span>' : ''}</td>
+    <td>${r.flash ? esc(r.flash.provider) : '—'}</td>
+    <td>${esc([r.solver?.name, ...r.venues].filter(Boolean).join(', ') || '—')}</td>
+    <td>${r.pnl.deltas.map(d => `${esc(sym(d.mint))} ${d.raw.startsWith('-') ? '' : '+'}${esc(d.raw)}`).join('<br>')}</td>
+    <td>${(Number(r.costs.feeLamports) + Number(r.costs.tipLamports)).toLocaleString()} lam</td>
+    <td>${usd(r.pnl.netUsd, 4)}${r.pnl.priced !== 'full' ? ` <span class="muted">${esc(r.pnl.priced)}</span>` : ''}</td>
+    <td title="${esc(r.reasons.join('; '))}">${esc(r.confidence)}</td>
+    <td><a href="https://solscan.io/tx/${esc(r.txHash)}" target="_blank" rel="noopener">${short(r.txHash)}</a></td></tr>`).join('') || '<tr><td colspan="10" class="muted">no decoded flows yet</td></tr>';
+
+  const all = (await get('/api/v1/flows?limit=200')).rows;
+  const flash = all.filter(r => r.kind === 'flashloan-arb' || r.kind === 'flash-other');
+  const failedFlash = all.filter(r => r.kind === 'failed' && r.role === 'flashloan-hunter');
+  const nets = flash.map(r => r.pnl.netUsd).filter(v => v !== null);
+  const tips = flash.map(r => Number(r.costs.tipLamports)).sort((a, b) => a - b);
+  $('flashPanel').innerHTML = `<div class="kv">
+    <div>Decoded flash txs</div><div class="mono">${flash.length} (${flash.filter(r => r.kind === 'flashloan-arb').length} closed cycles)</div>
+    <div>Net, priced only</div><div class="mono">${nets.length ? usd(nets.reduce((a, b) => a + b, 0), 4) : '<span class="na">n/a</span>'} <span class="muted">(${nets.length}/${flash.length} priced)</span></div>
+    <div>Median Jito tip</div><div class="mono">${tips.length ? tips[tips.length >> 1].toLocaleString() + ' lamports' : '<span class="na">n/a</span>'}</div>
+    <div>Failed flash attempts decoded</div><div class="mono">${failedFlash.length}</div>
+    <div>Kamino program, last 20 txs</div><div class="mono">${probe && probe.total ? `${probe.failed}/${probe.total} failed` : '<span class="na">not measured</span>'}</div></div>
+    ${probe && probe.total ? `<div class="bar"><i style="width:${Math.round(100 * probe.failed / probe.total)}%"></i></div><div class="muted">Failed share is competition: most flash attempts lose the race and revert.</div>` : ''}`;
+
+  const solvers = {};
+  for (const r of all.filter(r => r.kind === 'solver-route')) { const s = solvers[r.solver.name] ??= { n: 0, cost: [], venues: new Set() }; s.n++; s.cost.push(Number(r.costs.feeLamports) + Number(r.costs.tipLamports)); r.venues.forEach(v => s.venues.add(v)); }
+  $('solverPanel').innerHTML = Object.keys(solvers).length ? `<table><thead><tr><th>Solver</th><th>Fills</th><th>Median fee+tip</th><th>Venues seen</th></tr></thead><tbody>${Object.entries(solvers).map(([k, s]) => { s.cost.sort((a, b) => a - b); return `<tr><td>${esc(k)}</td><td>${s.n}</td><td>${s.cost[s.cost.length >> 1].toLocaleString()} lam</td><td>${esc([...s.venues].join(', ') || '—')}</td></tr>`; }).join('')}</tbody></table>` : 'no decoded solver fills yet';
+}
+
+async function loadWallets() {
+  const w = await get('/api/v1/wallets?limit=30&network=' + $('wNet').value);
+  $('wallets').innerHTML = w.rows.map(r => `<tr><td title="${esc(r.address)}">${short(r.address)}</td><td>${esc(r.label)}</td><td class="muted" style="white-space:normal">${esc(r.labelReason)}</td>
+    <td>${r.trades}</td><td>${agg(r.volumeUsd)}</td><td>${r.buyShare === null ? 'n/a' : Math.round(r.buyShare * 100) + '%'}</td><td>${r.medianGapSec === null ? 'n/a' : Math.round(r.medianGapSec) + ' s'}</td>
+    <td>${usd(r.p50SizeUsd)}</td><td>${r.pools}</td><td>${r.decoded}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">no trades in the window</td></tr>';
+}
+
+async function loadHealth() {
+  const h = await get('/api/v1/health');
+  const c = h.coingecko;
+  $('healthLine').textContent = `CoinGecko ${c.ok} ok / ${c.errors} err · budget ${c.budget.perMin}/min${c.credits?.remaining != null ? ` · credits left ${c.credits.remaining.toLocaleString()}` : ''} · RPC ${h.solanaRpc.ok} ok / ${h.solanaRpc.rateLimited} limited · decoded ${h.decode.decoded}, gaps ${h.decode.gaps}, queue ${h.decode.queue}`;
+  $('logs').textContent = h.logs.map(l => `${new Date(l.at).toISOString().slice(11, 19)}  ${l.msg}`).join('\n');
+}
+
+async function route() {
+  const btn = $('rGo'); btn.disabled = true; $('route').innerHTML = 'quoting Jupiter ladder and reading the mint on-chain…';
+  try {
+    const r = await get(`/api/v1/route?in=${encodeURIComponent($('rIn').value.trim())}&out=${encodeURIComponent($('rOut').value.trim())}&sizeUsd=${encodeURIComponent($('rSize').value)}`);
+    const c = r.shield.checks;
+    $('route').innerHTML = `<div class="grid g2" style="margin:0"><div>
+      <div class="verdict v-${esc(r.verdict)}">${esc(r.verdict.replace(/_/g, ' '))}</div>
+      <div class="muted">Shield ${r.shield.score ?? 'n/a'}/100 · ${esc(r.shield.grade)}${r.shield.kills.length ? ` · <span class="neg">${esc(r.shield.kills.join(', '))}</span>` : ''}</div>
+      <div class="kv" style="margin-top:10px">
+        <div>Safe clip</div><div class="mono">${usd(r.safeClipUsd, 0)}</div>
+        <div>Token program</div><div class="mono">${esc(c?.tokenProgram ?? 'n/a')}${c?.extensions?.length ? ` (${esc(c.extensions.join(', '))})` : ''}</div>
+        <div>Mint / freeze authority</div><div class="mono">${c ? `${c.mintAuthorityRevoked ? 'revoked' : '<span class="neg">active</span>'} / ${c.freezeAuthorityRevoked ? 'revoked' : '<span class="neg">active</span>'}` : 'n/a'}</div>
+        <div>Permanent delegate</div><div class="mono">${c ? (c.permanentDelegateNone ? 'none' : '<span class="neg">set</span>') : 'n/a'}</div>
+        <div>Transfer fee</div><div class="mono">${c ? c.transferFeeBps + ' bps' : 'n/a'}</div>
+        <div>Top-10 holders</div><div class="mono">${c?.top10HoldersPct == null ? 'n/a' : c.top10HoldersPct.toFixed(2) + '%'} <span class="muted">${esc(c?.top10Why ?? '')}</span></div>
+        <div>Pools · reserve · 24 h vol</div><div class="mono">${r.market.pools} · ${agg(r.market.reserveUsd)} · ${agg(r.market.volume24hUsd)}</div>
+        <div>Turnover (vol/reserve)</div><div class="mono">${r.market.turnover == null ? 'n/a' : r.market.turnover.toFixed(2) + '×'}${r.shield.washTradingFlag ? ' <span class="neg">wash signal</span>' : ''}</div>
+        <div>Alpha spread</div><div class="mono">${r.alphaSpreadBps == null ? 'n/a' : r.alphaSpreadBps + ' bps'} <span class="muted">${esc(r.alphaWhy)}</span></div>
+        <div>Flash cycle now</div><div class="mono">${r.flash.liveCycleEdgeBps == null ? 'n/a' : r.flash.liveCycleEdgeBps + ' bps'} <span class="muted">${esc(r.flash.why)}</span></div>
+      </div>
+      ${r.risks.length ? `<div style="margin-top:10px">${r.risks.map(k => `<div class="neg" style="font-size:12px">⚠ ${esc(k.code)}: ${esc(k.detail)}</div>`).join('')}</div>` : ''}
+      ${r.shield.notes?.length ? `<div class="muted" style="margin-top:6px">Coverage: ${esc(r.shield.notes.join('; '))}</div>` : ''}
+    </div><div>
+      <table><thead><tr><th>Clip USD</th><th>Out (raw)</th><th>Impact vs $250</th><th>Hops</th><th>Venues</th></tr></thead><tbody>
+      ${r.ladder.map(l => `<tr><td>${l.clipUsd.toLocaleString()}${l.clipUsd === r.sizeUsd ? ' ◀' : ''}</td><td>${l.ok ? esc(l.outRaw) : '<span class="na">no quote</span>'}</td><td>${l.impactBps == null ? 'n/a' : l.impactBps + ' bps'}</td><td>${l.hops ?? 0}</td><td>${esc((l.venues ?? []).join(', '))}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="muted" style="margin-top:8px">Observed solvers for this pair (24 h): ${r.solvers.length ? r.solvers.map(s => `${esc(s.name)} ×${s.fills}`).join(', ') : 'none decoded'} · flash arbs seen: ${r.flash.observed.n}</div>
+      <div class="attr">Sources: ${r.sources.map(s => `${esc(s.name)} @ ${new Date(s.fetchedAt).toISOString().slice(11, 19)}Z`).join(' · ')}. Market data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">CoinGecko API</a>; quotes by Jupiter; mint data from Solana RPC.</div>
+    </div></div>`;
+  } catch (e) { $('route').innerHTML = `<span class="neg">${esc(e.message)}</span>`; }
+  btn.disabled = false;
+}
+
+$('rGo').onclick = route;
+$('rPreset').onchange = e => { if (!e.target.value) return; const [a, b] = e.target.value.split('|'); $('rIn').value = a; $('rOut').value = b; };
+['fKind', 'fRole', 'fMin'].forEach(id => $(id).onchange = () => loadTape().catch(console.error));
+$('wNet').onchange = () => loadWallets().catch(console.error);
+async function refresh() { await loadOverview(); await Promise.all([loadTape(), loadWallets(), loadHealth()]); }
+setInterval(() => { $('clock').textContent = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC'; }, 1000);
+refresh().catch(e => console.error(e)); setInterval(() => refresh().catch(console.error), 15_000);
+</script>
+</body>
+</html>

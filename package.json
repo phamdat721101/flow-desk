@@ -1,0 +1,17 @@
+{
+  "name": "solana-flow-desk",
+  "version": "0.1.0",
+  "description": "Solana flashloan, solver and trader flow desk with a route advisor. Data by CoinGecko API.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "replay": "MODE=replay node src/server.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "record": "node scripts/record-fixtures.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "MIT"
+}

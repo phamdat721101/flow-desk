@@ -1,0 +1,95 @@
+{
+  "note": "Only program ids observed in recorded mainnet fixtures (fixtures/sol-tx-*.json) or returned by the provider's own API are listed. Anything else is reported as an unknown program, never guessed. PumpSwap's fee program (pfee\u2026) is listed as infra, observed in the same fixture.",
+  "flash": [
+    {
+      "id": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+      "name": "Kamino Lend",
+      "borrowLog": "FlashBorrowReserveLiquidity",
+      "repayLog": "FlashRepayReserveLiquidity",
+      "source": "fixtures/sol-tx-kamino-flash.json"
+    }
+  ],
+  "aggregators": [
+    {
+      "id": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+      "name": "Jupiter v6",
+      "source": "fixtures/sol-tx-jupiter-route.json"
+    },
+    {
+      "id": "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
+      "name": "DFlow",
+      "source": "fixtures/sol-tx-kamino-flash.json"
+    }
+  ],
+  "dexes": [
+    {
+      "id": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+      "name": "Orca Whirlpool",
+      "source": "fixtures/sol-tx-cg-orca-trade.json"
+    },
+    {
+      "id": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+      "name": "Raydium CLMM",
+      "source": "fixtures/sol-tx-cg-orca-trade.json"
+    },
+    {
+      "id": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+      "name": "Meteora DLMM",
+      "source": "fixtures/sol-tx-failed.json"
+    },
+    {
+      "id": "BiSoNHVpsVZW2F7rx2eQ59yQwKxzU5NvBcmKshCSUypi",
+      "name": "BisonFi",
+      "source": "fixtures/sol-tx-kamino-flash.json (Jupiter route label BisonFi)"
+    },
+    {
+      "id": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+      "name": "PumpSwap",
+      "swapLogs": [
+        "Buy",
+        "Sell",
+        "BuyV2",
+        "SellV2",
+        "BuyExactQuoteIn",
+        "BuyExactQuoteInV2",
+        "PumpSwapV3"
+      ],
+      "source": "fixtures/sol-tx-pumpswap.json, fixtures/sol-tx-pump-multihop.json"
+    },
+    {
+      "id": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+      "name": "Pump.fun",
+      "swapLogs": [
+        "Buy",
+        "Sell",
+        "BuyV2",
+        "SellV2",
+        "BuyExactQuoteInV2",
+        "BuyV3",
+        "SellV3"
+      ],
+      "source": "fixtures/sol-tx-pumpfun.json"
+    }
+  ],
+  "jitoTipAccounts": {
+    "source": "https://mainnet.block-engine.jito.wtf/api/v1/getTipAccounts (2026-12-13)",
+    "ids": [
+      "HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe",
+      "Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY",
+      "3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT",
+      "96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5",
+      "ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1zt6iGPaS49",
+      "DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh",
+      "ADuUkR4vqLUMWXxW9gh6D6L8pMSawimctcNZ5pGwDcEt",
+      "DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL"
+    ]
+  },
+  "infra": [
+    "11111111111111111111111111111111",
+    "ComputeBudget111111111111111111111111111111",
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+    "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+    "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ"
+  ]
+}
