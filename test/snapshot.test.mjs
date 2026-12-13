@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createStore } from '../src/store.mjs';
+import { loadRegistry } from '../src/classify/solanaTx.mjs';
+import { seedReplay } from '../src/replay.mjs';
+import { makeRedactor } from '../src/redact.mjs';
+import { serialize, decode, hydrate, redisFromEnv, SNAPSHOT_KEY } from '../src/snapshot.mjs';
+
+const watch = JSON.parse(readFileSync(new URL('../config/watch.json', import.meta.url)));
+function replayStore() { const s = createStore(); seedReplay({ store: s, reg: loadRegistry(), watch }); return s; }
+
+test('snapshot round trip keeps flows, trades, pools, marks and status; hydrate replaces old contents', () => {
+  const a = replayStore();
+  const b = createStore(); b.flows.set('stale', { id: 'stale' });
+  hydrate(b, decode(serialize(a)));
+  assert.equal(b.flows.has('stale'), false);
+  for (const k of ['flows', 'trades', 'pools', 'marks', 'netStatus']) assert.equal(b[k].size, a[k].size, k);
+  assert.deepEqual([...b.flows.values()], [...a.flows.values()]);
+  const t = [...a.trades.values()][0];
+  assert.deepEqual(b.tradesOfTx(t.txHash).map(x => x.id).sort(), a.tradesOfTx(t.txHash).map(x => x.id).sort());
+});
+
+test('snapshot is redacted and versioned', () => {
+  const fakeKey = ['CG', 'abcdefghijklmnopqrst'].join('-'); // built at runtime: no key-shaped literal in the repo
+  const s = createStore(); s.log(`upstream said ${fakeKey} and token sekret-token-123`);
+  const snap = decode(serialize(s, { redact: makeRedactor(['sekret-token-123']) }));
+  assert.equal(JSON.stringify(snap).includes(fakeKey), false);
+  assert.equal(JSON.stringify(snap).includes('sekret-token-123'), false);
+  assert.throws(() => decode(Buffer.from(JSON.stringify({ v: 2 })).toString('base64')));
+});
+
+test('redisFromEnv: off without env, https only, Upstash REST command bodies', async () => {
+  assert.equal(redisFromEnv({}), null);
+  assert.throws(() => redisFromEnv({ KV_REST_API_URL: 'http://x.example', KV_REST_API_TOKEN: 't' }));
+  const calls = [];
+  const r = redisFromEnv({ KV_REST_API_URL: 'https://kv.example', KV_REST_API_TOKEN: 'tok' }, async (url, init) => { calls.push({ url: String(url), init }); return Response.json({ result: 'OK' }); });
+  await r.set('k', 'v');
+  assert.equal(calls[0].init.headers.authorization, 'Bearer tok');
+  assert.deepEqual(JSON.parse(calls[0].init.body), ['SET', 'k', 'v']);
+  const bad = redisFromEnv({ KV_REST_API_URL: 'https://kv.example', KV_REST_API_TOKEN: 'tok' }, async () => Response.json({ error: 'WRONGPASS' }, { status: 401 }));
+  await assert.rejects(bad.get('k'), /HTTP 401 WRONGPASS/);
+});
+
+test('Vercel function serves the live snapshot from Redis (mode live) through the shared handler', async () => {
+  const enc = serialize(replayStore(), { health: { uptimeSec: 42 } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://kv.example')) { const [cmd, key] = JSON.parse(init.body); return Response.json({ result: cmd === 'GET' && key === SNAPSHOT_KEY ? enc : null }); }
+    return realFetch(url, init);
+  };
+  process.env.KV_REST_API_URL = 'https://kv.example'; process.env.KV_REST_API_TOKEN = 'tok';
+  const { default: handler } = await import('../api/index.mjs');
+  const server = createServer(handler); await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const ov = await (await realFetch(`${base}/api/v1/overview`)).json();
+    assert.equal(ov.mode, 'live'); assert.equal(ov.flows.total, 8);
+    const h = await (await realFetch(`${base}/api/v1/health`)).json();
+    assert.equal(h.snapshot.mode, 'live'); assert.equal(h.daemon.uptimeSec, 42);
+    assert.equal((await realFetch(`${base}/`)).status, 200);
+  } finally { server.close(); globalThis.fetch = realFetch; }
+});

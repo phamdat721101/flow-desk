@@ -72,6 +72,34 @@ See [`SKILL.md`](SKILL.md). Every response carries `schema`, `mode` and `attribu
 - `GET /api/v1/route?in=<mint>&out=<mint>&sizeUsd=`
 - `GET /api/v1/health`
 
+## Deploy on Vercel (live)
+
+The same code runs on Vercel as two parts:
+
+```
+daemon "ingest"  (vercel.json "daemons", Dockerfile → node src/daemon.mjs, 1 instance in iad1)
+   the live poller from src/ingest.mjs, unchanged; every 15 s it publishes a redacted, gzipped
+   snapshot of the 24 h window to Redis, and restores from it after a restart or rollout
+        │
+        ▼  Upstash Redis REST (KV_REST_API_URL / KV_REST_API_TOKEN), plain fetch, no npm dependency
+        ▲
+function api/index.mjs   dashboard + /api/v1/*, using the same handler as the local server (src/app.mjs);
+   reads the snapshot at most every 5 s and runs Route Advisor per request on its own 4/min CoinGecko budget
+```
+
+With no snapshot, or no Redis, the function serves the recorded replay with `mode: "replay"`. It never shows recorded data as live. `/api/v1/health` reports the snapshot age and the daemon's provider and credit stats.
+
+Production env vars (set in Vercel, never in files):
+
+| Variable | Used by | Notes |
+|---|---|---|
+| `COINGECKO_API_KEY` | daemon, function | Add as a Sensitive variable. The daemon refuses to start without it. |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | daemon, function | Created by the Upstash for Redis integration |
+| `CG_CALLS_PER_MIN` | daemon | Optional cap (default 15). The schedule uses about 6.5/min, about 280k credits a month when the daemon runs 24/7. Lower it for a small plan. |
+| `SOLANA_RPC_URL` | daemon, function | Optional; defaults to public mainnet-beta |
+
+Vercel Daemons are in public beta. They run only for production deployments, and Hobby plans have monthly CPU and memory quotas. `.vercelignore` and `.dockerignore` keep `.env` and `state/` out of uploads and the image.
+
 ## Agents: HyperMove flashloan MCP
 
 The Solana Flow Desk logic is also served as MCP tools in the HyperMove flashloan MCP: **https://github.com/phamdat721101/hypermove** (code in [`src/lib/mcp/flashloan/`](https://github.com/phamdat721101/hypermove/tree/main/src/lib/mcp/flashloan), tests in `tests/flashloan-solana.test.ts`). Any MCP host (Claude Code, Cursor and others) can call these four read-only tools:
