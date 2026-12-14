@@ -8,6 +8,29 @@ Solana Flow Desk watches liquid Solana pools through the CoinGecko API and decod
 
 ![screenshot placeholder](docs/screenshot-dashboard.png)
 
+## How it works
+
+```
+CoinGecko Pro ──► ingest (src/ingest.mjs, every 15 s)
+  pools → trades     1. discover liquid pools (Solana, Base, Arbitrum, Robinhood)
+  token_price        2. poll pool trades → price marks + bot/candidate selection
+  /key               3. decode candidate Solana txs on RPC → flow-tape/v1 rows
+                     4. re-price fresh unpriced legs; check credits every 30 min
+        │
+        ▼  in-memory store (24 h window) ── Vercel: Redis snapshot
+        │
+        ├──► dashboard + /api/v1/*  (humans, curl, any agent)
+        │       Route Advisor: Jupiter ladder + Shield + CoinGecko market, holders, CEX spread
+        │
+        └──► HyperMove flashloan MCP (mcp.overguild.com)
+                solana_get_flow_activity_v1  → reads this desk's /api/v1
+                solana_decode_flow_tx_v1     ┐ the same decoder and Shield, run inside the MCP
+                solana_get_alpha_route_v1    │ worker on its own Solana RPC, Jupiter, Jito and
+                solana_quote_order_fill_v1   ┘ (optional) CoinGecko Pro key
+```
+
+The desk is the **observer**: it keeps a rolling 24-hour picture of who trades what, and serves it. The MCP is the **agent interface**: it lets any MCP host (Claude Code, Cursor and others) ask the same questions as typed, signed tool calls. A tool either reads the desk's API or runs the desk's logic itself; both paths use the same `flow-tape/v1` schema.
+
 ## What it answers
 
 | Question | Where | How |
@@ -72,6 +95,48 @@ See [`SKILL.md`](SKILL.md). Every response carries `schema`, `mode` and `attribu
 - `GET /api/v1/route?in=<mint>&out=<mint>&sizeUsd=`
 - `GET /api/v1/health`
 
+## Working with the HyperMove flashloan MCP
+
+Code: [`src/lib/mcp/flashloan/`](https://github.com/phamdat721101/hypermove/tree/main/src/lib/mcp/flashloan) in the HyperMove repo (`solana.ts`, `solana-decode.ts`, `solana-flowdesk.ts`, `coingecko.ts`); tests in `tests/flashloan-solana.test.ts` and `tests/flashloan-coingecko.test.ts`. Connect any MCP client to `https://mcp.overguild.com` (or `/api/mcp/flashloan`); no key or account is needed. The tool catalog with every endpoint is in the HyperMove README, section *Tool catalog*.
+
+### Which tool maps to which part of this desk
+
+| MCP tool | Desk equivalent | Data path |
+|---|---|---|
+| `solana_decode_flow_tx_v1` | decoder in `src/classify/solanaTx.mjs` | Runs in the MCP. Parity-tested on the same mainnet fixtures. Prices recent blocks from Jupiter; with a CoinGecko key, prices blocks up to 24 h old from the matching CoinGecko trade, as the desk does |
+| `solana_get_alpha_route_v1` | `GET /api/v1/route` (Route Advisor) | Runs in the MCP. With a CoinGecko key it adds the desk's market context (pools, turnover, pool age, 1%-of-volume size cap), top-10 holders from `top_holders` and the CEX spread from `/simple/price` |
+| `solana_quote_order_fill_v1` | (MCP only) | Runs in the MCP. When the Flow Desk flag is on, its competition block counts this desk's solver fills on the pair in the last hour |
+| `solana_get_flow_activity_v1` | `GET /api/v1/overview`, `/flows`, `/wallets`, `/wallets/{address}` | Reads this desk. Keeps `mode` (live or replay) and `attribution`; replay adds a `RECORDED_DATA` warning |
+
+### Connect a desk to an MCP worker
+
+On the MCP worker (`services/flashloan/.env` in the HyperMove repo):
+
+```dotenv
+FLASHLOAN_SOLANA_V1=true                 # the three Solana tools
+FLASHLOAN_SOLANA_RPC_URL=<solana rpc>
+FLASHLOAN_SOLANA_FLOWDESK_V1=true        # lists solana_get_flow_activity_v1
+FLASHLOAN_SOLANA_FLOWDESK_URL=https://solana-flow-desk.vercel.app/   # origin only: https, no path or query
+FLASHLOAN_COINGECKO_API_KEY=<pro key>    # optional; CoinGecko enrichment in the MCP itself
+FLASHLOAN_COINGECKO_PER_MIN=20
+```
+
+### Sharing one CoinGecko plan
+
+Each process has its own bucket and they do not coordinate, so plan the combined rate:
+
+| Consumer | Default cap | Typical use |
+|---|---|---|
+| Desk daemon (`CG_CALLS_PER_MIN`) | 15/min | about 6.5/min, about 280k credits a month 24/7 |
+| Desk Route Advisor (Vercel function) | 4/min per instance | on demand |
+| MCP worker (`FLASHLOAN_COINGECKO_PER_MIN`) | 20/min | on demand; a route call uses at most 5 credits (pools, holders, coin id, price, token prices), cached for 10 s–1 h |
+
+On a 500k-credit plan, give the MCP its own key or a lower cap. Reading the desk through `solana_get_flow_activity_v1` costs no CoinGecko credits.
+
+### Status
+
+The public endpoint serves the three Solana tools (commit `6ce138a`, deployed 2026-12-13). `solana_get_flow_activity_v1` stays unlisted until a deployment sets the Flow Desk flag. The MCP's own CoinGecko enrichment is on `main` and goes live when the worker is redeployed with a key; until then the MCP's native tools use Solana RPC, Jupiter and Jito only.
+
 ## Deploy on Vercel (live)
 
 The same code runs on Vercel as two parts:
@@ -99,19 +164,6 @@ Production env vars (set in Vercel, never in files):
 | `SOLANA_RPC_URL` | daemon, function | Optional; defaults to public mainnet-beta |
 
 Vercel Daemons are in public beta. They run only for production deployments, and Hobby plans have monthly CPU and memory quotas. `.vercelignore` and `.dockerignore` keep `.env` and `state/` out of uploads and the image.
-
-## Agents: HyperMove flashloan MCP
-
-The Solana Flow Desk logic is also served as MCP tools in the HyperMove flashloan MCP: **https://github.com/phamdat721101/hypermove** (code in [`src/lib/mcp/flashloan/`](https://github.com/phamdat721101/hypermove/tree/main/src/lib/mcp/flashloan), tests in `tests/flashloan-solana.test.ts`). Any MCP host (Claude Code, Cursor and others) can call these four read-only tools:
-
-| Tool | What it returns |
-|---|---|
-| `solana_decode_flow_tx_v1` | One transaction as a `flow-tape/v1` record (the same decoder as this repo, parity-tested on the same fixtures) |
-| `solana_get_alpha_route_v1` | Jupiter quote ladder, Shield checks, round-trip edge and verdict, signed for 30 s |
-| `solana_quote_order_fill_v1` | Solver fill quote for one order: surplus after Token-2022 fees; base, priority, Jito-tip and flash costs; inventory vs Kamino flash funding; verdict. Signed for 20 s |
-| `solana_get_flow_activity_v1` | This desk's flows and wallet labels, read from its `/api/v1` (with `mode` and attribution kept) |
-
-The public endpoint `https://mcp.overguild.com/api/mcp/flashloan` serves the first three tools now (commit `6ce138a`, deployed 2026-12-13); connect any MCP client to it, no key needed. `solana_get_flow_activity_v1` is behind a separate flag (`FLASHLOAN_SOLANA_FLOWDESK_V1`) and is enabled only on deployments that run this desk. The MCP's native tools use Solana RPC, Jupiter and Jito data only; CoinGecko-derived numbers reach agents only through `solana_get_flow_activity_v1` from this desk.
 
 ## Limits, stated plainly
 
