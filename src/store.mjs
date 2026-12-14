@@ -58,6 +58,7 @@ export function createStore({ dir = null, now = Date.now } = {}) {
   function log(msg) { logs.push({ at: now(), msg }); if (logs.length > 200) logs.shift(); }
   return {
     trades, byTx, flows, marks, pools, netStatus, probes, logs,
+    tradeStats: null, // network -> 24 h trade stats, set from a trimmed snapshot (null: compute from trades)
     addMark, markAt, addTrades, addFlow, prune, load, log,
     tradesOfTx: tx => [...(byTx.get(tx) ?? [])].map(id => trades.get(id)).filter(Boolean),
   };
@@ -68,6 +69,17 @@ export function sumPriced(values) {
   let value = 0, nPriced = 0;
   for (const v of values) if (v !== null && v !== undefined && Number.isFinite(v)) { value += v; nPriced++; }
   return { value: nPriced ? value : null, nPriced, nTotal: values.length };
+}
+/**
+ * 24 h trade stats for one network: count, priced volume, unique traders and the Shield wash signal
+ * (sampled volume against the reserve of the pools it traded in; > 50× in a day).
+ */
+export function networkTradeStats(trades, reserves = new Map()) {
+  const vol = sumPriced(trades.map(t => t.volumeUsd));
+  const res = sumPriced([...new Set(trades.map(t => t.pool))].map(p => reserves.get(p) ?? null));
+  const turnover = res.value && vol.value !== null && res.nPriced === res.nTotal ? vol.value / res.value : null;
+  return { trades: trades.length, tradeVolumeUsd: vol, traders: new Set(trades.map(t => t.trader)).size,
+    sampledTurnover: turnover, washSignal: turnover !== null && turnover > 50 };
 }
 export function median(xs) {
   const a = xs.filter(Number.isFinite).sort((x, y) => x - y);

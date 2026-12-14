@@ -2,7 +2,7 @@
 // It only reads the store; ingest runs elsewhere (in-process locally, in the Vercel daemon in production).
 import { readFileSync } from 'node:fs';
 import { ATTRIBUTION } from './sources/coingecko.mjs';
-import { sumPriced } from './store.mjs';
+import { sumPriced, networkTradeStats } from './store.mjs';
 import { walletProfiles } from './behaviour.mjs';
 
 /**
@@ -18,25 +18,16 @@ export function createApp({ store, watch, advisor, redact, log, getMode, health 
   const wrap = (schema, data) => ({ schema, mode: getMode(), attribution: ATTRIBUTION, generatedAt: new Date().toISOString(), ...data });
   const inRange = (iso, from, to) => { const t = Date.parse(iso); return t >= from && t <= to; };
 
-  /** Sampled trade volume against the reserve of the pools it traded in. > 50× in a day is the Shield wash-trading signal. */
-  function washSignal(net, trades) {
-    const reserve = new Map((store.pools.get(net) ?? []).map(p => [p.pool, p.reserveUsd]));
-    const traded = [...new Set(trades.map(t => t.pool))].map(p => reserve.get(p) ?? null);
-    const res = sumPriced(traded), vol = sumPriced(trades.map(t => t.volumeUsd));
-    const turnover = res.value && vol.value !== null && res.nPriced === res.nTotal ? vol.value / res.value : null;
-    return { sampledTurnover: turnover, washSignal: turnover !== null && turnover > 50 };
-  }
-
   function overview() {
     const now = clock(), day = now - 86_400_000;
     const networks = Object.entries(watch.networks).map(([id, w]) => {
       const s = store.netStatus.get(id) ?? {};
-      const trades = [...store.trades.values()].filter(t => t.network === id && Date.parse(t.blockTime) >= day);
+      // A trimmed live snapshot carries the daemon's full 24 h stats; otherwise compute them from the trades held here.
+      const stats = store.tradeStats?.[id] ?? networkTradeStats([...store.trades.values()].filter(t => t.network === id && Date.parse(t.blockTime) >= day), reservesOf(id));
       const age = s.lastOkAt ? (Date.now() - s.lastOkAt) / 1000 : null;
       return { id, label: w.label, decode: w.decode, explorer: w.explorer, watchedPools: (store.pools.get(id) ?? []).map(p => ({ pool: p.pool, name: p.name, dex: p.dex, reserveUsd: p.reserveUsd, volume24hUsd: p.volume24hUsd })),
         lastOkAgeSec: age, stale: getMode() === 'live' && (age === null || age > 2 * w.tradesEverySec), lastError: s.lastError?.message ?? null,
-        trades: trades.length, tradeVolumeUsd: sumPriced(trades.map(t => t.volumeUsd)), traders: new Set(trades.map(t => t.trader)).size,
-        ...washSignal(id, trades) };
+        ...stats };
     });
     const flows = [...store.flows.values()];
     const byKind = {}; for (const f of flows) { const k = byKind[f.kind] ??= { n: 0, nets: [] }; k.n++; k.nets.push(f.pnl.netUsd); }

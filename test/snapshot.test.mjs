@@ -62,3 +62,31 @@ test('Vercel function serves the live snapshot from Redis (mode live) through th
     assert.equal((await realFetch(`${base}/`)).status, 200);
   } finally { server.close(); globalThis.fetch = realFetch; }
 });
+
+test('trimmed snapshot: only recent raw trades, full 24 h stats per network, and hydrate carries the stats', () => {
+  const a = replayStore();
+  const newest = Math.max(...[...a.trades.values()].map(t => Date.parse(t.blockTime)));
+  const snap = decode(serialize(a, { publishedAt: newest, tradeWindowMs: 60_000 }));
+  assert.ok(snap.trades.length < a.trades.size, 'older trades dropped');
+  assert.ok(snap.trades.every(t => Date.parse(t.blockTime) >= newest - 60_000));
+  const solDay = [...a.trades.values()].filter(t => t.network === 'solana' && Date.parse(t.blockTime) >= newest - 86_400_000);
+  assert.equal(snap.tradeStats.solana.trades, solDay.length);
+  assert.equal(snap.tradeStats.solana.traders, new Set(solDay.map(t => t.trader)).size);
+  const b = createStore(); hydrate(b, snap);
+  assert.deepEqual(b.tradeStats, snap.tradeStats);
+  hydrate(b, decode(serialize(a)));
+  assert.equal(b.tradeStats, null, 'an untrimmed snapshot clears stale stats');
+});
+
+test('maxBytes drops the oldest flows until the snapshot fits, and records how many', () => {
+  const a = replayStore();
+  const full = serialize(a);
+  const enc = serialize(a, { maxBytes: full.length - 1 });
+  assert.ok(enc.length <= full.length - 1);
+  const snap = decode(enc);
+  assert.ok(snap.flows.length < a.flows.size);
+  assert.equal(snap.trimmed.flows, a.flows.size - snap.flows.length);
+  const newest = [...a.flows.values()].map(f => f.blockTime ?? '').sort().at(-1);
+  assert.ok(snap.flows.some(f => (f.blockTime ?? '') === newest), 'newest flow kept');
+  assert.throws(() => serialize(a, { maxBytes: 10 }), /even without flows/);
+});

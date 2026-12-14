@@ -1,9 +1,14 @@
 // Live-state hand-off for Vercel: the ingest daemon publishes a bounded snapshot of the store to Redis,
 // and the API function hydrates a read-only store from it. Upstash REST over fetch, gzip via node:zlib: no dependency.
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { networkTradeStats } from './store.mjs';
 
 export const SNAPSHOT_KEY = 'flowdesk:snapshot:v1';
-const LOG_TAIL = 60;
+/** Small side key: the daemon's last publish outcome, written even when the snapshot SET fails. */
+export const STATUS_KEY = 'flowdesk:publish:v1';
+/** Upstash rejects any request over 10 MiB (HTTP 413); stay well under it. */
+export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+const LOG_TAIL = 60, DAY = 86_400_000;
 
 export function redisFromEnv(env = process.env, fetcher = fetch) {
   const url = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL, token = env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
@@ -19,16 +24,36 @@ export function redisFromEnv(env = process.env, fetcher = fetch) {
   return { get: key => cmd(['GET', key]), set: (key, value) => cmd(['SET', key, value], 15_000) };
 }
 
-/** Plain JSON of everything the API reads. Strings only, no provider keys (the caller passes redact). */
-export function serialize(store, { health = {}, publishedAt = Date.now(), redact = s => s } = {}) {
-  const snap = {
-    v: 1, publishedAt,
-    trades: [...store.trades.values()], flows: [...store.flows.values()],
+/**
+ * Plain JSON of everything the API reads. Strings only, no provider keys (the caller passes redact).
+ * tradeWindowMs keeps only recent raw trades and ships the full 24 h per-network stats instead; maxBytes then drops
+ * the oldest flows until the encoded snapshot fits, and says how many in `trimmed`.
+ */
+export function serialize(store, { health = {}, publishedAt = Date.now(), redact = s => s, tradeWindowMs = null, maxBytes = Infinity } = {}) {
+  let trades = [...store.trades.values()], tradeStats = null;
+  if (tradeWindowMs !== null) {
+    const nets = new Set([...trades.map(t => t.network), ...store.pools.keys()]);
+    tradeStats = Object.fromEntries([...nets].map(n => [n, networkTradeStats(
+      trades.filter(t => t.network === n && Date.parse(t.blockTime) >= publishedAt - DAY),
+      new Map((store.pools.get(n) ?? []).map(p => [p.pool, p.reserveUsd])))]));
+    trades = trades.filter(t => Date.parse(t.blockTime) >= publishedAt - tradeWindowMs);
+  }
+  let flows = [...store.flows.values()];
+  const encode = trimmed => gzipSync(Buffer.from(redact(JSON.stringify({
+    v: 1, publishedAt, trades, flows, tradeStats, trimmed,
     marks: [...store.marks.entries()], pools: [...store.pools.entries()],
     netStatus: [...store.netStatus.entries()].map(([k, s]) => [k, { ...s, lastError: s.lastError ? { message: String(s.lastError.message ?? s.lastError) } : null }]),
     probes: store.probes, logs: store.logs.slice(-LOG_TAIL), health,
-  };
-  return gzipSync(Buffer.from(redact(JSON.stringify(snap)))).toString('base64');
+  })))).toString('base64');
+  const total = flows.length;
+  let enc = encode(null);
+  if (enc.length > maxBytes) flows.sort((a, b) => (b.blockTime ?? '').localeCompare(a.blockTime ?? ''));
+  while (enc.length > maxBytes && flows.length) {
+    flows = flows.slice(0, Math.floor(flows.length * 0.8));
+    enc = encode({ flows: total - flows.length, reason: `snapshot over ${maxBytes} bytes: oldest flows dropped` });
+  }
+  if (enc.length > maxBytes) throw new Error(`snapshot is ${enc.length} bytes even without flows (limit ${maxBytes})`);
+  return enc;
 }
 
 export function decode(encoded) {
@@ -49,6 +74,7 @@ export function hydrate(store, snap, { includeTrades = true } = {}) {
   for (const [k, v] of snap.pools ?? []) store.pools.set(k, v);
   for (const [k, v] of snap.netStatus ?? []) store.netStatus.set(k, v);
   store.probes.kamino = snap.probes?.kamino ?? null;
+  store.tradeStats = snap.tradeStats ?? null;
   store.logs.splice(0, store.logs.length, ...(snap.logs ?? []));
   return store;
 }

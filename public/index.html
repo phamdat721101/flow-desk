@@ -187,8 +187,10 @@ async function loadWallets() {
 
 async function loadHealth() {
   const h = await get('/api/v1/health');
-  const c = h.coingecko;
-  $('healthLine').textContent = `CoinGecko ${c.ok} ok / ${c.errors} err · budget ${c.budget.perMin}/min${c.credits?.remaining != null ? ` · credits left ${c.credits.remaining.toLocaleString()}` : ''} · RPC ${h.solanaRpc.ok} ok / ${h.solanaRpc.rateLimited} limited · decoded ${h.decode.decoded}, gaps ${h.decode.gaps}, queue ${h.decode.queue}`;
+  const d = h.daemon ?? h; // Vercel nests the ingest stats under daemon; the local server serves them at the top level
+  const c = d.coingecko;
+  if (!c) { $('healthLine').textContent = h.snapshot?.lastError ?? 'ingest stats unavailable'; $('logs').textContent = (h.logs ?? []).map(l => `${new Date(l.at).toISOString().slice(11, 19)}  ${l.msg}`).join('\n'); return; }
+  $('healthLine').textContent = `CoinGecko ${c.ok} ok / ${c.errors} err · budget ${c.budget.perMin}/min${c.credits?.remaining != null ? ` · credits left ${c.credits.remaining.toLocaleString()}` : ''} · RPC ${d.solanaRpc.ok} ok / ${d.solanaRpc.rateLimited} limited · decoded ${d.decode.decoded}, gaps ${d.decode.gaps}, queue ${d.decode.queue}${h.snapshot?.stale ? ` · SNAPSHOT STALE ${h.snapshot.ageSec}s: ${h.snapshot.lastError ?? 'publisher silent'}` : ''}`;
   $('logs').textContent = h.logs.map(l => `${new Date(l.at).toISOString().slice(11, 19)}  ${l.msg}`).join('\n');
 }
 

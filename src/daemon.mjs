@@ -9,9 +9,11 @@ import { createStore } from './store.mjs';
 import { createIngest } from './ingest.mjs';
 import { loadRegistry } from './classify/solanaTx.mjs';
 import { makeRedactor } from './redact.mjs';
-import { redisFromEnv, serialize, decode, hydrate, SNAPSHOT_KEY } from './snapshot.mjs';
+import { redisFromEnv, serialize, decode, hydrate, SNAPSHOT_KEY, STATUS_KEY, MAX_SNAPSHOT_BYTES } from './snapshot.mjs';
 
 const PUBLISH_MS = 15_000;
+/** Raw trades shipped to the API: the wallet behaviour window. 24 h totals travel as precomputed stats. */
+const SNAPSHOT_TRADE_WINDOW_MS = 3_600_000;
 const cfg = config();
 const redact = makeRedactor([cfg.coingeckoKey, process.env.KV_REST_API_TOKEN, process.env.UPSTASH_REDIS_REST_TOKEN]);
 const store = createStore({ dir: null });
@@ -32,12 +34,22 @@ const health = () => {
   return { uptimeSec: Math.round((Date.now() - startedAt) / 1000), coingecko: { ...cg.stats, budget: bucket.snapshot(), credits: ing.credits ?? null },
     solanaRpc: { ...rpc.stats, url: cfg.solanaRpc.replace(/\?.*/, '') }, decode: { queue: ing.queue, decoded: ing.decoded, gaps: ing.gaps, lastGap: ing.lastGap } };
 };
-let publishing = false;
+let publishing = false, failures = 0;
 async function publish() {
   if (publishing) return; publishing = true;
-  try { const enc = serialize(store, { health: health(), redact }); await redis.set(SNAPSHOT_KEY, enc); log(`[daemon] published ${store.flows.size} flows, ${store.trades.size} trades (${Math.round(enc.length / 1024)} KiB)`); }
-  catch (e) { log(`[daemon] publish failed: ${e.message}`); }
-  finally { publishing = false; }
+  let bytes = null;
+  try {
+    const enc = serialize(store, { health: health(), redact, tradeWindowMs: SNAPSHOT_TRADE_WINDOW_MS, maxBytes: MAX_SNAPSHOT_BYTES });
+    bytes = enc.length;
+    await redis.set(SNAPSHOT_KEY, enc);
+    failures = 0;
+    await redis.set(STATUS_KEY, JSON.stringify({ at: Date.now(), ok: true, bytes })).catch(() => {});
+    log(`[daemon] published ${store.flows.size} flows, ${store.trades.size} trades (${Math.round(bytes / 1024)} KiB)`);
+  } catch (e) {
+    failures++;
+    log(`[daemon] publish failed: ${e.message}`);
+    await redis.set(STATUS_KEY, JSON.stringify({ at: Date.now(), ok: false, bytes, failures, error: redact(e.message).slice(0, 300) })).catch(() => {});
+  } finally { publishing = false; }
 }
 
 try {
