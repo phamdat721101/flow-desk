@@ -143,16 +143,18 @@ The same code runs on Vercel as two parts:
 
 ```
 daemon "ingest"  (vercel.json "daemons", Dockerfile → node src/daemon.mjs, 1 instance in iad1)
-   the live poller from src/ingest.mjs, unchanged; every 15 s it publishes a redacted, gzipped
+   the live poller from src/ingest.mjs, unchanged; every 60 s it publishes a redacted, gzipped
    snapshot of the 24 h window to Redis, and restores from it after a restart or rollout
         │
         ▼  Upstash Redis REST (KV_REST_API_URL / KV_REST_API_TOKEN), plain fetch, no npm dependency
         ▲
 function api/index.mjs   dashboard + /api/v1/*, using the same handler as the local server (src/app.mjs);
-   reads the snapshot at most every 5 s and runs Route Advisor per request on its own 4/min CoinGecko budget
+   re-reads the snapshot only when it changed and runs Route Advisor per request on its own 4/min CoinGecko budget
 ```
 
-With no snapshot, or no Redis, the function serves the recorded replay with `mode: "replay"`. It never shows recorded data as live. `/api/v1/health` reports the snapshot age and the daemon's provider and credit stats.
+When Redis has no snapshot newer than 4 minutes, the function runs the same poller itself (`source: "direct"` in `/api/v1/health`): data stays live, but totals cover only what that instance has fetched, and the dashboard says so. Each function instance then uses its own CoinGecko budget (`CG_CALLS_PER_MIN`). Only when CoinGecko is unreachable too does it serve the recorded replay with `mode: "replay"`. It never shows recorded data as live.
+
+Redis bandwidth is the limit to watch. Snapshots are capped at 512 KiB a minute (about 23 GB a month of writes, plus reads while someone is viewing), so the oldest flows are trimmed first; `/api/v1/health` reports how many in `snapshot.trimmed`. `/api/v1/health` reports the snapshot age and the daemon's provider and credit stats.
 
 Production env vars (set in Vercel, never in files):
 
@@ -160,7 +162,7 @@ Production env vars (set in Vercel, never in files):
 |---|---|---|
 | `COINGECKO_API_KEY` | daemon, function | Add as a Sensitive variable. The daemon refuses to start without it. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | daemon, function | Created by the Upstash for Redis integration |
-| `CG_CALLS_PER_MIN` | daemon | Optional cap (default 15). The schedule uses about 6.5/min, about 280k credits a month when the daemon runs 24/7. Lower it for a small plan. |
+| `CG_CALLS_PER_MIN` | daemon, function | Optional cap (default 15). The schedule uses about 6.5/min, about 280k credits a month when the daemon runs 24/7. Lower it for a small plan. |
 | `SOLANA_RPC_URL` | daemon, function | Optional; defaults to public mainnet-beta |
 
 Vercel Daemons are in public beta. They run only for production deployments, and Hobby plans have monthly CPU and memory quotas. `.vercelignore` and `.dockerignore` keep `.env` and `state/` out of uploads and the image.

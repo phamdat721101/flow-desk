@@ -7,9 +7,10 @@ import { walletProfiles } from './behaviour.mjs';
 
 /**
  * @param {object} d store, watch, advisor, redact, log, startedAt,
- *   getMode() -> 'live'|'replay', health() -> provider/ingest stats for /api/v1/health.
+ *   getMode() -> 'live'|'replay', health() -> provider/ingest stats for /api/v1/health,
+ *   getNotice() -> optional sentence on what the served data covers, shown as the dashboard banner.
  */
-export function createApp({ store, watch, advisor, redact, log, getMode, health }) {
+export function createApp({ store, watch, advisor, redact, log, getMode, health, getNotice = () => null }) {
   // Replay windows anchor to the newest recorded trade, so recorded data does not age out of the 1 h / 24 h views.
   const clock = () => (getMode() === 'replay' ? Math.max(0, ...[...store.trades.values()].map(t => Date.parse(t.blockTime))) || Date.now() : Date.now());
   const reservesOf = net => new Map((store.pools.get(net) ?? []).map(p => [p.pool, p.reserveUsd]));
@@ -32,7 +33,7 @@ export function createApp({ store, watch, advisor, redact, log, getMode, health 
     const flows = [...store.flows.values()];
     const byKind = {}; for (const f of flows) { const k = byKind[f.kind] ??= { n: 0, nets: [] }; k.n++; k.nets.push(f.pnl.netUsd); }
     for (const k of Object.values(byKind)) { k.netUsd = sumPriced(k.nets); delete k.nets; }
-    return { networks, flows: { total: flows.length, byKind }, failedProbe: store.probes.kamino, sampleNote: 'flows are a sample: transactions touching watched pools, decoded at ≤1 RPC call/s' };
+    return { notice: getNotice(), networks, flows: { total: flows.length, byKind }, failedProbe: store.probes.kamino, sampleNote: 'flows are a sample: transactions touching watched pools, decoded at ≤1 RPC call/s' };
   }
 
 

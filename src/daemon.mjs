@@ -9,9 +9,8 @@ import { createStore } from './store.mjs';
 import { createIngest } from './ingest.mjs';
 import { loadRegistry } from './classify/solanaTx.mjs';
 import { makeRedactor } from './redact.mjs';
-import { redisFromEnv, serialize, decode, hydrate, SNAPSHOT_KEY, STATUS_KEY, MAX_SNAPSHOT_BYTES } from './snapshot.mjs';
+import { redisFromEnv, serialize, decode, hydrate, SNAPSHOT_KEY, STATUS_KEY, MAX_SNAPSHOT_BYTES, PUBLISH_MS } from './snapshot.mjs';
 
-const PUBLISH_MS = 15_000;
 /** Raw trades shipped to the API: the wallet behaviour window. 24 h totals travel as precomputed stats. */
 const SNAPSHOT_TRADE_WINDOW_MS = 3_600_000;
 const cfg = config();

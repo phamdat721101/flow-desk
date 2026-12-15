@@ -60,7 +60,7 @@
   </div>
   <div class="muted mono" id="clock"></div>
 </div>
-<div class="replay-banner" id="replayBanner">REPLAY: these numbers come from recorded mainnet fixtures, not a live feed. Set <span class="mono">COINGECKO_API_KEY</span> and <span class="mono">MODE=live</span> to stream live data.</div>
+<div class="replay-banner" id="replayBanner"></div>
 
 <div class="grid g4" id="netStrip"></div>
 
@@ -120,15 +120,16 @@ const sym = m => SYM[m] ?? short(m);
 const get = async p => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.status); return r.json(); };
 let explorer = {}, probe = null;
 
-function renderMode(mode) {
+function renderMode(mode, notice) {
   const live = mode === 'live';
   $('modeText').textContent = live ? 'LIVE' : 'REPLAY (recorded fixtures)';
   $('modeBadge').className = `pill ${live ? 'pill-green' : 'pill-amber'}`;
-  $('replayBanner').style.display = live ? 'none' : 'block';
+  const text = [live ? '' : 'REPLAY: these numbers come from recorded mainnet fixtures, not a live feed.', notice ?? ''].filter(Boolean).join(' ');
+  $('replayBanner').textContent = text; $('replayBanner').style.display = text ? 'block' : 'none';
 }
 
 async function loadOverview() {
-  const o = await get('/api/v1/overview'); renderMode(o.mode); probe = o.failedProbe;
+  const o = await get('/api/v1/overview'); renderMode(o.mode, o.notice); probe = o.failedProbe;
   $('netStrip').innerHTML = o.networks.map(n => {
     explorer[n.id] = n.explorer;
     const top = n.watchedPools[0];

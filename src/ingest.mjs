@@ -7,7 +7,7 @@ const KAMINO = 'KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD';
 
 export function createIngest({ cg, rpc, store, reg, watch, bucket, now = Date.now, log }) {
   const queue = []; const queued = new Set(); const decodeStats = { decoded: 0, gaps: 0, lastGap: null };
-  const timers = []; const lastRun = new Map(); let decoding = false; let credits = null;
+  const timers = []; const lastRun = new Map(); let decoding = null; let credits = null;
 
   const due = (k, sec) => !lastRun.has(k) || now() - lastRun.get(k) >= sec * 1000;
   const done = k => lastRun.set(k, now());
@@ -72,23 +72,22 @@ export function createIngest({ cg, rpc, store, reg, watch, bucket, now = Date.no
     };
   }
 
-  async function pump() {
-    if (decoding) return; decoding = true;
-    try {
-      while (queue.length) {
-        const sig = queue.shift(); queued.delete(sig);
-        try {
-          const tx = await rpc.getTransaction(sig);
-          if (!tx) { decodeStats.gaps++; decodeStats.lastGap = { sig, reason: 'not found at confirmed commitment' }; continue; }
-          const f = classifySolanaTx(tx, { reg, sig, price: priceFor(sig, (tx.blockTime ?? 0) * 1000), fetchedAt: now(), coingeckoTrades: store.tradesOfTx(sig).length });
-          store.addFlow(f); decodeStats.decoded++;
-          if (f.kind === 'flashloan-arb' || f.kind === 'atomic-arb') log(`[flow] ${f.kind} ${sig.slice(0, 10)} net ${f.pnl.netUsd === null ? 'unpriced' : '$' + f.pnl.netUsd.toFixed(4)}`);
-        } catch (e) {
-          decodeStats.gaps++; decodeStats.lastGap = { sig, reason: e.message };
-          if (e.code === 'RATE_LIMIT') { queue.unshift(sig); queued.add(sig); break; }
-        }
+  /** One decode loop at a time; every caller gets the same promise, so a serverless host can keep it alive. */
+  const pump = () => (decoding ??= drain().finally(() => { decoding = null; }));
+  async function drain() {
+    while (queue.length) {
+      const sig = queue.shift(); queued.delete(sig);
+      try {
+        const tx = await rpc.getTransaction(sig);
+        if (!tx) { decodeStats.gaps++; decodeStats.lastGap = { sig, reason: 'not found at confirmed commitment' }; continue; }
+        const f = classifySolanaTx(tx, { reg, sig, price: priceFor(sig, (tx.blockTime ?? 0) * 1000), fetchedAt: now(), coingeckoTrades: store.tradesOfTx(sig).length });
+        store.addFlow(f); decodeStats.decoded++;
+        if (f.kind === 'flashloan-arb' || f.kind === 'atomic-arb') log(`[flow] ${f.kind} ${sig.slice(0, 10)} net ${f.pnl.netUsd === null ? 'unpriced' : '$' + f.pnl.netUsd.toFixed(4)}`);
+      } catch (e) {
+        decodeStats.gaps++; decodeStats.lastGap = { sig, reason: e.message };
+        if (e.code === 'RATE_LIMIT') { queue.unshift(sig); queued.add(sig); break; }
       }
-    } finally { decoding = false; }
+    }
   }
 
   async function probeKamino() {

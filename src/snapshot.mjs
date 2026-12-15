@@ -6,8 +6,13 @@ import { networkTradeStats } from './store.mjs';
 export const SNAPSHOT_KEY = 'flowdesk:snapshot:v1';
 /** Small side key: the daemon's last publish outcome, written even when the snapshot SET fails. */
 export const STATUS_KEY = 'flowdesk:publish:v1';
-/** Upstash rejects any request over 10 MiB (HTTP 413); stay well under it. */
-export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+/**
+ * Publish cadence × size is a monthly bandwidth bill, not only a per-request limit: 8 MiB every 15 s is ~46 GB a day
+ * and got the database blocked (HTTP 403 "plan limits"). 512 KiB every 60 s is at most ~23 GB a month of writes,
+ * and the same again for one function instance reading every publish.
+ */
+export const PUBLISH_MS = 60_000;
+export const MAX_SNAPSHOT_BYTES = 512 * 1024;
 const LOG_TAIL = 60, DAY = 86_400_000;
 
 export function redisFromEnv(env = process.env, fetcher = fetch) {

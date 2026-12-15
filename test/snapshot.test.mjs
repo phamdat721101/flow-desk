@@ -80,8 +80,9 @@ test('trimmed snapshot: only recent raw trades, full 24 h stats per network, and
 
 test('maxBytes drops the oldest flows until the snapshot fits, and records how many', () => {
   const a = replayStore();
-  const full = serialize(a);
-  const enc = serialize(a, { maxBytes: full.length - 1 });
+  const publishedAt = Date.now(); // pinned: the timestamp alone changes the gzip size by a few bytes
+  const full = serialize(a, { publishedAt });
+  const enc = serialize(a, { publishedAt, maxBytes: full.length - 1 });
   assert.ok(enc.length <= full.length - 1);
   const snap = decode(enc);
   assert.ok(snap.flows.length < a.flows.size);
@@ -89,4 +90,39 @@ test('maxBytes drops the oldest flows until the snapshot fits, and records how m
   const newest = [...a.flows.values()].map(f => f.blockTime ?? '').sort().at(-1);
   assert.ok(snap.flows.some(f => (f.blockTime ?? '') === newest), 'newest flow kept');
   assert.throws(() => serialize(a, { maxBytes: 10 }), /even without flows/);
+});
+
+test('Vercel function polls CoinGecko itself when Redis is blocked, and falls back to labelled replay when both fail', async () => {
+  const fx = f => JSON.parse(readFileSync(new URL(`../fixtures/${f}`, import.meta.url)));
+  const realFetch = globalThis.fetch, saved = { ...process.env };
+  let cgUp = true, redisCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('https://kv.example')) { redisCalls++; return Response.json({ error: 'ERR plan limits' }, { status: 403 }); }
+    if (u.startsWith('https://pro-api.coingecko.com')) {
+      if (!cgUp) return Response.json({ error: 'down' }, { status: 500 });
+      if (u.includes('/trades')) return Response.json(u.includes('/solana/') ? fx('cg-solusdc-orca-trades.json') : { data: [] });
+      if (u.includes('/pools')) return Response.json(fx('cg-solana-top-pools.json'));
+      return Response.json({});
+    }
+    if (u.startsWith('http://127.0.0.1')) return realFetch(url, init);
+    return Response.json({ error: { code: -1, message: 'offline test' } });
+  };
+  Object.assign(process.env, { KV_REST_API_URL: 'https://kv.example', KV_REST_API_TOKEN: 'tok', COINGECKO_API_KEY: 'test-key' });
+  const read = async (tag, path) => {
+    const { default: handler } = await import(`../api/index.mjs?${tag}`);
+    const server = createServer(handler); await new Promise(r => server.listen(0, '127.0.0.1', r));
+    try { return [await (await realFetch(`http://127.0.0.1:${server.address().port}${path}`)).json(), await (await realFetch(`http://127.0.0.1:${server.address().port}/api/v1/health`)).json()]; }
+    finally { server.close(); }
+  };
+  try {
+    const [live, h] = await read('direct', '/api/v1/overview');
+    assert.equal(live.mode, 'live'); assert.match(live.notice, /history store is unavailable/);
+    assert.ok(live.networks.find(n => n.id === 'solana').watchedPools.length > 0);
+    assert.equal(h.source, 'direct'); assert.match(h.snapshot.lastError, /403/); assert.ok(h.daemon.coingecko.ok > 0);
+    assert.equal(redisCalls, 1, 'a failed Redis is not asked again within the retry window');
+    cgUp = false;
+    const [replay, hr] = await read('replay', '/api/v1/overview');
+    assert.equal(replay.mode, 'replay'); assert.equal(hr.source, 'replay'); assert.match(replay.notice, /unreachable/);
+  } finally { globalThis.fetch = realFetch; for (const k of ['KV_REST_API_URL', 'KV_REST_API_TOKEN', 'COINGECKO_API_KEY']) { if (k in saved) process.env[k] = saved[k]; else delete process.env[k]; } }
 });

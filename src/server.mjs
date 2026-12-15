@@ -43,6 +43,7 @@ function health() {
     solanaRpc: { ...rpc.stats, url: cfg.solanaRpc.replace(/\?.*/, '') }, jupiter: jup.stats, decode: { queue: ing.queue, decoded: ing.decoded, gaps: ing.gaps, lastGap: ing.lastGap }, logs: store.logs.slice(-60) };
 }
 
-const handle = createApp({ store, watch, advisor, redact, log, getMode: () => mode, health });
+const handle = createApp({ store, watch, advisor, redact, log, getMode: () => mode, health,
+  getNotice: () => (mode === 'replay' ? 'Set COINGECKO_API_KEY and MODE=live to stream live data.' : null) });
 const server = createServer(handle);
 server.listen(cfg.port, process.env.HOST || '127.0.0.1', () => log(`[server] http://${process.env.HOST || '127.0.0.1'}:${cfg.port} (${mode})`));
