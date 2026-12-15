@@ -23,6 +23,8 @@ const STALE_AFTER_SEC = 4 * PUBLISH_MS / 1000;
 const RETRY_MS = 60_000;
 /** A first direct round is ~16 CoinGecko calls: key, one discovery per network, one trades call per watched pool. */
 const DIRECT_BURST = 20, DIRECT_WAIT_MS = 15_000, DIRECT_IDLE_MS = 90_000;
+/** Background decoding per request. Wait + background must stay under maxDuration (60 s): a timeout kills the instance and its data. */
+const BACKGROUND_MS = 25_000;
 const cfg = config();
 const watch = JSON.parse(readFileSync(new URL('../config/watch.json', import.meta.url)));
 const reg = loadRegistry();
@@ -74,7 +76,7 @@ async function pollDirect() {
   }
   const d = direct;
   d.running ??= d.ingest.tick().catch(e => log(`[direct] ${e.message}`)).finally(() => { d.running = null; d.doneAt = Date.now(); });
-  waitUntil(d.running.then(() => d.ingest.pump()));
+  waitUntil(Promise.race([d.running.then(() => d.ingest.pump()), new Promise(r => setTimeout(r, BACKGROUND_MS))]));
   // A cold or long-idle instance waits for data; a warm one answers now and shows this round on the next request.
   if (Date.now() - d.doneAt > DIRECT_IDLE_MS) await Promise.race([d.running, new Promise(r => setTimeout(r, DIRECT_WAIT_MS))]);
   if ([...d.store.netStatus.values()].some(s => s.lastOkAt >= d.startedAt)) return true;
